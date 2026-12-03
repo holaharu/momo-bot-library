@@ -1,0 +1,41 @@
+/* Google Drive storage. OAuth access tokens live only in memory. No data is sent to GitHub. */
+const Drive = (()=>{
+  const api='https://www.googleapis.com/drive/v3', upload='https://www.googleapis.com/upload/drive/v3';
+  let token=null, expires=0, folder=null, index=new Map();
+  const q=s=>"'"+String(s).replaceAll('\\','\\\\').replaceAll("'","\\'")+"'";
+  const url=(base,path,params={})=>base+path+'?'+new URLSearchParams(params);
+  const connected=()=>!!token&&Date.now()<expires&&!!folder;
+  async function call(base,path,params={},options={}){
+    if(!token||Date.now()>=expires)throw Error('Google Drive에 다시 연결하세요.');
+    const r=await fetch(url(base,path,params),{...options,credentials:'omit',headers:{...options.headers,Authorization:'Bearer '+token}});
+    if(r.status===401){token=null;throw Error('Google Drive 연결이 만료되었습니다. 다시 로그인하세요.');}
+    if(!r.ok){let d;try{d=await r.json()}catch{}throw Error(d?.error?.message||'Google Drive 오류 ('+r.status+')');}return r;
+  }
+  async function list(query){let files=[],pageToken;do{const p={q:query,fields:'nextPageToken,files(id,name,mimeType,appProperties,version,shared,ownedByMe)',pageSize:'1000',spaces:'drive'};if(pageToken)p.pageToken=pageToken;const d=await (await call(api,'/files',p)).json();files.push(...d.files);pageToken=d.nextPageToken;}while(pageToken);return files;}
+  async function refresh(){if(!folder)throw Error('Google Drive 연결이 필요합니다.');const metadata=await (await call(api,'/files/'+folder,{fields:'id,ownedByMe,shared,trashed'})).json();if(!metadata.ownedByMe||metadata.shared||metadata.trashed)throw Error('비공개 개인 폴더만 사용할 수 있습니다.');const fs=await list(q(folder)+' in parents and trashed=false');index=new Map(fs.filter(f=>f.appProperties?.momoKey).map(f=>[f.appProperties.momoKey,f]));}
+  async function connect(clientId){
+    if(!/^[\w.-]+\.apps\.googleusercontent\.com$/.test(clientId))throw Error('올바른 웹 OAuth 클라이언트 ID를 입력하세요.');
+    if(!window.google?.accounts?.oauth2)throw Error('Google 로그인 라이브러리를 불러오지 못했습니다. 다시 시도하세요.');
+    const response=await new Promise((resolve,reject)=>{const client=google.accounts.oauth2.initTokenClient({client_id:clientId,scope:'https://www.googleapis.com/auth/drive.file',include_granted_scopes:false,callback:r=>r.error?reject(Error(r.error_description||r.error)):resolve(r),error_callback:e=>reject(Error(e.message||e.type||'Google 로그인 창 오류'))});client.requestAccessToken({prompt:'select_account'});});
+    token=response.access_token;expires=Date.now()+Number(response.expires_in||3600)*1000-30000;folder=null;index.clear();
+    try{const fs=await list("trashed=false and mimeType='application/vnd.google-apps.folder' and appProperties has { key='momoLibrary' and value='v1' }");if(fs.length>1)throw Error('모모 라이브러리 폴더가 여러 개입니다. 중복 폴더를 확인하세요.');
+      if(fs.length){if(!fs[0].ownedByMe||fs[0].shared)throw Error('공유된 폴더는 사용할 수 없습니다.');folder=fs[0].id;}
+      else {const r=await call(api,'/files',{fields:'id'}, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'모모 라이브러리',mimeType:'application/vnd.google-apps.folder',appProperties:{momoLibrary:'v1'}})});folder=(await r.json()).id;}
+      await refresh();return folder;
+    }catch(e){disconnect();throw e;}
+  }
+  function disconnect(){token=null;expires=0;folder=null;index.clear();}
+  const bucket={
+    async get(key){const f=index.get(key);if(!f)return null;const r=await call(api,'/files/'+f.id,{alt:'media'});const blob=await r.blob();return {etag:String(f.version),json:()=>blob.text().then(JSON.parse),body:blob.stream(),writeHttpMetadata(h){h.set('content-type',f.mimeType||blob.type||'application/octet-stream')}};},
+    async list({prefix='',cursor}={}){await refresh();const keys=[...index.keys()].filter(k=>k.startsWith(prefix)).sort();const start=Number(cursor||0),end=start+1000;return {objects:keys.slice(start,end).map(key=>({key})),truncated:keys.length>end,cursor:String(end)};},
+    async put(key,value,opts={}){const f=index.get(key);if(opts.onlyIf?.etagMatches&&String(f?.version)!==opts.onlyIf.etagMatches)return null;if(opts.onlyIf?.etagDoesNotMatch==='*'&&f)return null;
+      const type=opts.httpMetadata?.contentType||'application/json',extension=type.startsWith('image/')?'.'+type.split('/')[1].replace('jpeg','jpg'):'.json';
+      const name=key==='metadata/catalog.json'?'카테고리와 태그.json':key.replace('/','-')+extension;
+      const meta={name,mimeType:type,appProperties:{momoKey:key}};if(!f)meta.parents=[folder];
+      const boundary='momo_'+crypto.randomUUID(),body=new Blob(['--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n',JSON.stringify(meta),'\r\n--'+boundary+'\r\nContent-Type: '+type+'\r\n\r\n',value,'\r\n--'+boundary+'--\r\n']);
+      const r=await call(upload,'/files'+(f?'/'+f.id:''),{uploadType:'multipart',fields:'id,name,mimeType,version,appProperties'}, {method:f?'PATCH':'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body});const data=await r.json();index.set(key,data);return data;},
+    async delete(keys){for(const key of Array.isArray(keys)?keys:[keys]){const f=index.get(key);if(!f)continue;await call(api,'/files/'+f.id,{}, {method:'PATCH',headers:{'Content-Type':'application/json'},body:'{"trashed":true}'});index.delete(key);}}
+  };
+  return {bucket,connect,disconnect,connected,refresh,folder:()=>folder};
+})();
+export {Drive};
