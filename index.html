@@ -206,7 +206,7 @@ if(image||documentFile){
   saved=await req(endpoint,opts,{image,thumbnail,document:documentFile});
 }else saved=await write(endpoint,method,data);
 if(image)rememberThumbnail(saved.id,thumbnail);editing=saved;if(charx&&data.category==='봇카드'&&data.botFormat==='charx'){b.textContent='CHARX 저장 중…';const r=await binaryRequest('/api/character/'+saved.id,{method:'PUT',headers:{'content-type':'application/octet-stream','x-filename':encodeURIComponent(charx.name)}},{charx});if(!r.ok){let message='CHARX 저장 실패';try{message=(await r.json()).error||message}catch{}throw Error(message)}editing=await r.json();}$('editor').close();await load();toast('저장 완료')}catch(e){toast(e.message)}finally{b.disabled=false;b.textContent='저장'}};
-// Drive tokens are scoped to this tab and are never placed in URLs.
+// Drive tokens are reused in the same browser and are never placed in URLs.
 const imageUrls=new Map(), pendingImages=new Map();
 async function originalBlob(i){if(!i.hasImage)throw Error('저장된 원본 이미지가 없습니다.');const r=await localWorker.fetch(new Request(location.origin+'/api/image/'+i.id),{BUCKET:Drive.bucket});if(!r.ok)throw Error('이미지를 읽을 수 없습니다.');return r.blob();}
 async function createThumbnail(source){
@@ -371,6 +371,10 @@ Drive.resume().then(async resumed=>{
   $('driveConnect').hidden=true;
   updateDriveControls();
   await load();
+});
+window.addEventListener('momo-drive-disconnected',()=>{
+  for(const id of ['editor','detail','termManager'])$(id).close();
+  restoreDisconnectedView();
 });
 window.addEventListener('focus',()=>{
   if(!$('driveTools').hidden&&!Drive.connected())restoreDisconnectedView();
