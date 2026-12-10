@@ -25,6 +25,40 @@ const Drive = (()=>{
     }catch(e){disconnect();throw e;}
   }
   function disconnect(){token=null;expires=0;folder=null;index.clear();}
+  async function uploadLarge(path,method,meta,blob){
+    const init=await call(upload,path,{uploadType:'resumable',fields:'id,name,mimeType,version,appProperties'},{
+      method,headers:{'Content-Type':'application/json','X-Upload-Content-Type':blob.type,'X-Upload-Content-Length':String(blob.size)},
+      body:JSON.stringify(meta)
+    });
+    const location=init.headers.get('Location');
+    if(!location||new URL(location).origin!==new URL(upload).origin)throw Error('Google Drive 업로드 세션을 열지 못했습니다.');
+    let offset=0, failures=0, probe=false;
+    while(failures<4){
+      if(!connected())throw Error('Google Drive에 다시 연결하세요.');
+      const range=probe?'bytes */'+blob.size:'bytes '+offset+'-'+(blob.size-1)+'/'+blob.size;
+      const response=await fetch(location,{
+        method:'PUT',credentials:'omit',headers:{Authorization:'Bearer '+token,'Content-Range':range,'Content-Type':blob.type},
+        body:probe?undefined:blob.slice(offset,blob.size,blob.type)
+      }).catch(()=>null);
+      if(response?.ok)return response.json();
+      if(response?.status===308){
+        const received=response.headers.get('Range')?.match(/^bytes=0-(\d+)$/);
+        const next=received?Number(received[1])+1:0;
+        failures=next>offset?0:failures+1;
+        if(next>=blob.size)throw Error('Google Drive 업로드 완료를 확인하지 못했습니다.');
+        offset=next;probe=false;
+        continue;
+      }
+      if(response&&response.status<500){
+        if(response.status===401)token=null;
+        throw Error('Google Drive 업로드 실패 ('+response.status+'). 다시 연결하거나 저장 공간을 확인하세요.');
+      }
+      failures++;
+      probe=true;
+      await new Promise(resolve=>setTimeout(resolve,250*2**failures));
+    }
+    throw Error('Google Drive 연결이 불안정합니다. 원본 파일을 다시 저장해 주세요.');
+  }
   const bucket={
     async get(key){const f=index.get(key);if(!f)return null;const r=await call(api,'/files/'+f.id,{alt:'media'});const blob=await r.blob();return {etag:String(f.version),json:()=>blob.text().then(JSON.parse),body:blob.stream(),writeHttpMetadata(h){h.set('content-type',f.mimeType||blob.type||'application/octet-stream')}};},
     async list({prefix='',cursor}={}){await refresh();const keys=[...index.keys()].filter(k=>k.startsWith(prefix)).sort();const start=Number(cursor||0),end=start+1000;return {objects:keys.slice(start,end).map(key=>({key})),truncated:keys.length>end,cursor:String(end)};},
@@ -32,8 +66,20 @@ const Drive = (()=>{
       const type=opts.httpMetadata?.contentType||'application/json',extension=key.startsWith('character/')?'.charx':type.startsWith('image/')?'.'+type.split('/')[1].replace('jpeg','jpg'):'.json';
       const name=key==='metadata/catalog.json'?'카테고리와 태그.json':key.replace('/','-')+extension;
       const meta={name,mimeType:type,appProperties:{momoKey:key}};if(!f)meta.parents=[folder];
-      const boundary='momo_'+crypto.randomUUID(),body=new Blob(['--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n',JSON.stringify(meta),'\r\n--'+boundary+'\r\nContent-Type: '+type+'\r\n\r\n',value,'\r\n--'+boundary+'--\r\n']);
-      const r=await call(upload,'/files'+(f?'/'+f.id:''),{uploadType:'multipart',fields:'id,name,mimeType,version,appProperties'}, {method:f?'PATCH':'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body});const data=await r.json();index.set(key,data);return data;},
+      const path='/files'+(f?'/'+f.id:''),method=f?'PATCH':'POST';
+      const payload=value instanceof Blob?value:new Blob([value],{type});
+      let data;
+      if(payload.size>5*1024*1024){
+        data=await uploadLarge(path,method,meta,payload);
+      }else{
+        const boundary='momo_'+crypto.randomUUID();
+        const body=new Blob(['--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n',JSON.stringify(meta),'\r\n--'+boundary+'\r\nContent-Type: '+type+'\r\n\r\n',payload,'\r\n--'+boundary+'--\r\n']);
+        const r=await call(upload,path,{uploadType:'multipart',fields:'id,name,mimeType,version,appProperties'}, {method,headers:{'Content-Type':'multipart/related; boundary='+boundary},body});
+        data=await r.json();
+      }
+      index.set(key,data);
+      return data;
+    },
     async delete(keys){for(const key of Array.isArray(keys)?keys:[keys]){const f=index.get(key);if(!f)continue;await call(api,'/files/'+f.id,{}, {method:'PATCH',headers:{'Content-Type':'application/json'},body:'{"trashed":true}'});index.delete(key);}}
   };
   return {bucket,connect,disconnect,connected,refresh,folder:()=>folder};
