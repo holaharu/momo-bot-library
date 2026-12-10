@@ -1,14 +1,29 @@
-/* Google Drive storage. OAuth access tokens live only in memory. No data is sent to GitHub. */
+/* Google Drive storage. Unexpired OAuth access tokens are retained for the current browser tab. No data is sent to GitHub. */
 const Drive = (()=>{
   const api='https://www.googleapis.com/drive/v3', upload='https://www.googleapis.com/upload/drive/v3';
+  const sessionKey='momoDriveTabSession';
   let token=null, expires=0, folder=null, index=new Map();
+  function saveSession(){
+    try{sessionStorage.setItem(sessionKey,JSON.stringify({token,expires,folder}))}catch{}
+  }
+  function clearSession(){
+    try{sessionStorage.removeItem(sessionKey)}catch{}
+  }
+  async function resume(){
+    let saved;
+    try{saved=JSON.parse(sessionStorage.getItem(sessionKey))}catch{}
+    if(!saved?.token||!saved.folder||!(Date.now()<saved.expires)){clearSession();return false}
+    ({token,expires,folder}=saved);
+    try{await refresh();return true}
+    catch{disconnect();return false}
+  }
   const q=s=>"'"+String(s).replaceAll('\\','\\\\').replaceAll("'","\\'")+"'";
   const url=(base,path,params={})=>base+path+'?'+new URLSearchParams(params);
   const connected=()=>!!token&&Date.now()<expires&&!!folder;
   async function call(base,path,params={},options={}){
     if(!token||Date.now()>=expires)throw Error('Google Drive에 다시 연결하세요.');
     const r=await fetch(url(base,path,params),{...options,credentials:'omit',headers:{...options.headers,Authorization:'Bearer '+token}});
-    if(r.status===401){token=null;throw Error('Google Drive 연결이 만료되었습니다. 다시 로그인하세요.');}
+    if(r.status===401){disconnect();throw Error('Google Drive 연결이 만료되었습니다. 다시 로그인하세요.');}
     if(!r.ok){let d;try{d=await r.json()}catch{}throw Error(d?.error?.message||'Google Drive 오류 ('+r.status+')');}return r;
   }
   async function list(query){let files=[],pageToken;do{const p={q:query,fields:'nextPageToken,files(id,name,mimeType,appProperties,version,shared,ownedByMe)',pageSize:'1000',spaces:'drive'};if(pageToken)p.pageToken=pageToken;const d=await (await call(api,'/files',p)).json();files.push(...d.files);pageToken=d.nextPageToken;}while(pageToken);return files;}
@@ -21,10 +36,10 @@ const Drive = (()=>{
     try{const fs=await list("trashed=false and mimeType='application/vnd.google-apps.folder' and appProperties has { key='momoLibrary' and value='v1' }");if(fs.length>1)throw Error('모모 라이브러리 폴더가 여러 개입니다. 중복 폴더를 확인하세요.');
       if(fs.length){if(!fs[0].ownedByMe||fs[0].shared)throw Error('공유된 폴더는 사용할 수 없습니다.');folder=fs[0].id;}
       else {const r=await call(api,'/files',{fields:'id'}, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'모모 라이브러리',mimeType:'application/vnd.google-apps.folder',appProperties:{momoLibrary:'v1'}})});folder=(await r.json()).id;}
-      await refresh();return folder;
+      await refresh();saveSession();return folder;
     }catch(e){disconnect();throw e;}
   }
-  function disconnect(){token=null;expires=0;folder=null;index.clear();}
+  function disconnect(){token=null;expires=0;folder=null;index.clear();clearSession();}
   async function uploadLarge(path,method,meta,blob){
     const init=await call(upload,path,{uploadType:'resumable',fields:'id,name,mimeType,version,appProperties'},{
       method,headers:{'Content-Type':'application/json','X-Upload-Content-Type':blob.type,'X-Upload-Content-Length':String(blob.size)},
@@ -50,7 +65,7 @@ const Drive = (()=>{
         continue;
       }
       if(response&&response.status<500){
-        if(response.status===401)token=null;
+        if(response.status===401)disconnect();
         throw Error('Google Drive 업로드 실패 ('+response.status+'). 다시 연결하거나 저장 공간을 확인하세요.');
       }
       failures++;
@@ -82,6 +97,6 @@ const Drive = (()=>{
     },
     async delete(keys){for(const key of Array.isArray(keys)?keys:[keys]){const f=index.get(key);if(!f)continue;await call(api,'/files/'+f.id,{}, {method:'PATCH',headers:{'Content-Type':'application/json'},body:'{"trashed":true}'});index.delete(key);}}
   };
-  return {bucket,connect,disconnect,connected,refresh,folder:()=>folder};
+  return {bucket,connect,resume,disconnect,connected,refresh,folder:()=>folder};
 })();
 export {Drive};

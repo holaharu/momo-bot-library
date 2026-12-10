@@ -5,7 +5,7 @@ import {Drive} from "./drive-adapter.js";
 import localWorker from "./worker-local.js";
 
 const $=id=>document.getElementById(id),cats=['전체 자료','즐겨찾기','봇카드','플러그인','그림체','프롬프트','로그','개인정보','기타'];let items=[],category=cats[2],editing=null;const form=$('form');function el(tag,text,cls){let n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n}function toast(s){$('toast').textContent=s;$('toast').style.display='block';setTimeout(()=>$('toast').style.display='none',3500)}function safe(s){try{let u=new URL(s);return ['http:','https:'].includes(u.protocol)?u.href:''}catch{return ''}}function image(i){return i.hasImage?'/api/image/'+i.id:safe(i.imageUrl)}async function req(url,opts){if(!Drive.connected()){openDriveConnect();throw Error('Google Drive에 다시 연결하세요.');}if(opts?.method&&opts.method!=='GET')await Drive.refresh();let r=await localWorker.fetch(new Request(location.origin+url,opts),{BUCKET:Drive.bucket});let d=await r.json();if(!r.ok)throw Error(d.error||'요청 실패');return d}async function load(){try{items=await req('/api/items');render()}catch(e){$('count').textContent='불러오기 실패';toast(e.message)}}function write(url,method,data){return req(url,{method,headers:{'content-type':'application/json'},body:JSON.stringify(data)})}
-function render(){let q=$('search').value.toLowerCase().trim();let list=items.filter(i=>(category===cats[0]||(category===cats[1]?i.favorite:i.category===category))&&[i.title,i.description,i.tags,i.groupLabel,i.note,i.url].join(' ').toLowerCase().includes(q));list.sort((a,b)=>$('sort').value==='name'?a.title.localeCompare(b.title,'ko'):$('sort').value==='old'?a.created-b.created:b.created-a.created);$('heading').textContent=category;$('count').textContent=list.length+'개 자료';$('nav').replaceChildren(...cats.map(c=>{let b=el('button',c,c===category?'active':'');b.onclick=()=>{category=c;render()};b.disabled=!Drive.connected()&&c!=='봇카드';return b}));$('grid').replaceChildren();if(!list.length){let n=el('div',null,'empty');n.append(el('h2',(q||filters.group.length||filters.tag.length)?'검색 결과 없음':'아직 등록된 자료가 없답니다'),el('p',(q||filters.group.length||filters.tag.length)?'검색어 또는 필터를 바꿔 보세요.':'봇카드, 플러그인, 그림체 등을 모아보시와요'));let b=el('button','+ 새 자료','primary');b.onclick=()=>Drive.connected()?edit():openDriveConnect();if(Drive.connected())n.append(b);$('grid').append(n)}for(let i of list){let c=el('article',null,'card');const open=()=>Drive.connected()?show(i):openDriveConnect();c.onclick=open;c.tabIndex=0;c.onkeydown=e=>{if(e.key==='Enter'&&e.target===c)open()};if(Drive.connected()&&image(i)){let pic=el('img',null,'cover');setDriveImage(pic,i);pic.alt=i.title;pic.loading='lazy';const cover=botImageControl(i,pic,'cover-download');pic.onerror=()=>{pic.replaceWith(el('div','◇','cover placeholder'))};c.append(cover)}else c.append(el('div','◇','cover placeholder'));let star=el('button',i.favorite?'★':'☆','favorite');star.disabled=!Drive.connected();star.onclick=async e=>{e.stopPropagation();try{await write('/api/items/'+i.id,'PATCH',{favorite:!i.favorite});await load()}catch(e){toast(e.message)}};c.append(star);const format=botCardFormat(i);if(format)c.append(el('span',format==='charx'?'CHARX':'BOT', 'bot-format-badge'));let info=el('div',null,'info');info.append(el('h3',i.title),el('div',i.groupLabel||i.category,'muted'));if(i.description)info.append(el('div',i.description,'desc'));for(let t of i.displayTags)info.append(el('span',t,'tag'));if(i.category==='봇카드'&&!format)info.append(el('div',formatLabel(i),'muted'));let editCard=el('button','수정');editCard.hidden=!Drive.connected();editCard.type='button';editCard.onclick=e=>{e.stopPropagation();edit(items.find(x=>x.id===i.id)||i)};info.append(el('div',null,'card-edit'));info.lastChild.append(editCard);c.append(info);$('grid').append(c)}}
+function render(){let q=$('search').value.toLowerCase().trim();let list=items.filter(i=>(category===cats[0]||(category===cats[1]?i.favorite:i.category===category))&&[i.title,i.description,i.tags,i.groupLabel,i.note,i.url].join(' ').toLowerCase().includes(q));list.sort((a,b)=>$('sort').value==='name'?a.title.localeCompare(b.title,'ko'):$('sort').value==='old'?a.created-b.created:b.created-a.created);$('heading').textContent=category;$('count').textContent=list.length+'개 자료';$('nav').replaceChildren(...cats.map(c=>{let b=el('button',c,c===category?'active':'');b.onclick=()=>{category=c;render()};b.disabled=!Drive.connected()&&c!=='봇카드';return b}));$('grid').replaceChildren();if(!list.length){let n=el('div',null,'empty');n.append(el('h2',(q||filters.group.length||filters.tag.length)?'검색 결과 없음':(Drive.connected()?'아직 등록된 자료가 없답니다':'봇카드 목록을 불러오려면 Drive에 연결하세요.')),el('p',(q||filters.group.length||filters.tag.length)?'검색어 또는 필터를 바꿔 보세요.':(Drive.connected()?'봇카드, 플러그인, 그림체 등을 모아보시와요':'')));let b=el('button','+ 새 자료','primary');b.onclick=()=>Drive.connected()?edit():openDriveConnect();if(Drive.connected())n.append(b);$('grid').append(n)}for(let i of list){let c=el('article',null,'card');const open=()=>Drive.connected()?show(i):openDriveConnect();c.onclick=open;c.tabIndex=0;c.onkeydown=e=>{if(e.key==='Enter'&&e.target===c)open()};if(Drive.connected()&&image(i)){let pic=el('img',null,'cover');setDriveImage(pic,i);pic.alt=i.title;const cover=botImageControl(i,pic,'cover-download');pic.onerror=()=>{pic.replaceWith(el('div','◇','cover placeholder'))};c.append(cover)}else c.append(el('div','◇','cover placeholder'));let star=el('button',i.favorite?'★':'☆','favorite');star.disabled=!Drive.connected();star.onclick=async e=>{e.stopPropagation();try{await write('/api/items/'+i.id,'PATCH',{favorite:!i.favorite});await load()}catch(e){toast(e.message)}};c.append(star);const format=botCardFormat(i);if(format)c.append(el('span',format==='charx'?'CHARX':'BOT', 'bot-format-badge'));let info=el('div',null,'info');info.append(el('h3',i.title),el('div',i.groupLabel||i.category,'muted'));if(i.description)info.append(el('div',i.description,'desc'));for(let t of i.displayTags)info.append(el('span',t,'tag'));if(i.category==='봇카드'&&!format)info.append(el('div',formatLabel(i),'muted'));let editCard=el('button','수정');editCard.hidden=!Drive.connected();editCard.type='button';editCard.onclick=e=>{e.stopPropagation();edit(items.find(x=>x.id===i.id)||i)};info.append(el('div',null,'card-edit'));info.lastChild.append(editCard);c.append(info);$('grid').append(c)}}
 function edit(i=null,p=null){editing=i;form.reset();$('preview').hidden=true;$('editHeading').textContent=i?'자료 수정':'새 자료';let v=i||p||{};for(let k of ['category','title','url','description','tags','note','imageUrl'])if(v[k])form.elements[k].value=v[k];if(!v.category&&cats.slice(2).includes(category))form.elements.category.value=category;let img=image(v);if(img){setDriveImage($('preview'),v);$('preview').hidden=false}$('editor').showModal()}
 
 function show(i){let d=$('detail'),header=el('div',null,'detail-header');header.append(el('h2',i.title));const button=botDownloadButton(i);if(button)header.append(button);d.replaceChildren(header);if(image(i)){let img=el('img',null,'detail-image');setDriveImage(img,i);d.append(botImageControl(i,img,'detail-cover-download'));if(i.hasImage&&i.category!=='봇카드'){let a=el('a','대표 이미지 다운로드');a.href='#';a.onclick=e=>{e.preventDefault();downloadOriginal(i).catch(x=>toast(x.message))};d.append(a)}}d.append(el('p',(i.groupLabel||i.category)+' · '+new Date(i.created).toLocaleDateString('ko-KR'),'muted'));if(i.tags)d.append(el('p',i.tags,'muted'));if(i.description){d.append(el('div',i.description,'detailtext'));let copy=el('button','내용 복사');copy.onclick=()=>navigator.clipboard.writeText(i.description).then(()=>toast('복사 완료'));d.append(copy)}if(safe(i.url)){let a=el('a','원본 게시글 열기');a.href=safe(i.url);a.target='_blank';a.rel='noopener';d.append(a)}if(i.note)d.append(el('h3','개인 메모'),el('div',i.note,'detailtext'));let buttons=el('div',null,'actions'),del=el('button','삭제','danger'),ed=el('button','수정','primary'),close=el('button','닫기');del.onclick=async()=>{if(confirm('삭제할까요?')){try{await req('/api/items/'+i.id,{method:'DELETE'});d.close();await load()}catch(e){toast(e.message)}}};ed.onclick=()=>{d.close();edit(i)};close.onclick=()=>d.close();buttons.append(del,ed,close);d.append(buttons);d.showModal()}
@@ -205,12 +205,47 @@ if(image||documentFile){
   if(image)body.set('image',image);
   if(documentFile)body.set('document',documentFile);
   saved=await req(endpoint,{method,body});
-}else saved=await write(endpoint,method,data);editing=saved;if(charx&&data.category==='봇카드'&&data.botFormat==='charx'){b.textContent='CHARX 저장 중…';const r=await binaryRequest('/api/character/'+saved.id,{method:'PUT',headers:{'content-type':'application/octet-stream','x-filename':encodeURIComponent(charx.name)},body:charx});if(!r.ok){let message='CHARX 저장 실패';try{message=(await r.json()).error||message}catch{}throw Error(message)}editing=await r.json();}$('editor').close();await load();toast('저장 완료')}catch(e){toast(e.message)}finally{b.disabled=false;b.textContent='저장'}};
-// Login is explicit; the access token is never persisted or placed in URLs.
+}else saved=await write(endpoint,method,data);
+if(image)rememberUploadedImage(saved.id,image);editing=saved;if(charx&&data.category==='봇카드'&&data.botFormat==='charx'){b.textContent='CHARX 저장 중…';const r=await binaryRequest('/api/character/'+saved.id,{method:'PUT',headers:{'content-type':'application/octet-stream','x-filename':encodeURIComponent(charx.name)},body:charx});if(!r.ok){let message='CHARX 저장 실패';try{message=(await r.json()).error||message}catch{}throw Error(message)}editing=await r.json();}$('editor').close();await load();toast('저장 완료')}catch(e){toast(e.message)}finally{b.disabled=false;b.textContent='저장'}};
+// Drive tokens are scoped to this tab and are never placed in URLs.
 const imageUrls=new Map(), pendingImages=new Map();
 async function originalBlob(i){if(!i.hasImage)throw Error('저장된 원본 이미지가 없습니다.');const r=await localWorker.fetch(new Request(location.origin+'/api/image/'+i.id),{BUCKET:Drive.bucket});if(!r.ok)throw Error('이미지를 읽을 수 없습니다.');return r.blob();}
-async function cachedImage(i){if(imageUrls.has(i.id))return imageUrls.get(i.id);if(!pendingImages.has(i.id))pendingImages.set(i.id,originalBlob(i).then(b=>{if(!Drive.connected())throw Error('연결 해제됨');const url=URL.createObjectURL(b);imageUrls.set(i.id,url);return url;}).finally(()=>pendingImages.delete(i.id)));return pendingImages.get(i.id);}
-function setDriveImage(node,i){if(!i.hasImage){node.src=safe(i.imageUrl);return;}node.dataset.driveId=i.id;const get=()=>cachedImage(i).then(url=>{if(node.isConnected&&node.dataset.driveId===i.id)node.src=url;}).catch(()=>{});if(node.classList.contains('cover')&&'IntersectionObserver' in window){const watcher=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){watcher.disconnect();get();}},{rootMargin:'200px'});watcher.observe(node);}else get();}
+function rememberUploadedImage(id,blob){
+  if(imageUrls.has(id))URL.revokeObjectURL(imageUrls.get(id));
+  pendingImages.delete(id);
+  imageUrls.set(id,URL.createObjectURL(blob));
+}
+async function cachedImage(i){
+  if(imageUrls.has(i.id))return imageUrls.get(i.id);
+  if(!pendingImages.has(i.id)){
+    const pending=originalBlob(i).then(blob=>{
+      if(pendingImages.get(i.id)!==pending||!Drive.connected())throw Error('미리보기 요청이 변경되었습니다.');
+      const url=URL.createObjectURL(blob);
+      imageUrls.set(i.id,url);
+      return url;
+    }).finally(()=>{
+      if(pendingImages.get(i.id)===pending)pendingImages.delete(i.id);
+    });
+    pendingImages.set(i.id,pending);
+  }
+  return pendingImages.get(i.id);
+}
+function setDriveImage(node,i){
+  if(!i.hasImage){node.src=safe(i.imageUrl);return;}
+  node.dataset.driveId=i.id;
+  const current=()=>node.isConnected&&node.dataset.driveId===i.id;
+  const get=()=>cachedImage(i).then(url=>{
+    if(current())node.src=url;
+  }).catch(()=>{
+    if(current()&&node.classList.contains('cover'))node.replaceWith(el('div','◇','cover placeholder'));
+  });
+  if(node.classList.contains('cover')&&'IntersectionObserver' in window&&!imageUrls.has(i.id)){
+    const watcher=new IntersectionObserver(entries=>{
+      if(entries.some(entry=>entry.isIntersecting)){watcher.disconnect();get();}
+    },{rootMargin:'200px'});
+    watcher.observe(node);
+  }else get();
+}
 function download(blob,name){const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),30000);}
 async function downloadOriginal(i){const b=await originalBlob(i);download(b,i.title+'.'+(b.type.split('/')[1]||'png').replace('jpeg','jpg'));}
 async function downloadExtension(){const r=await localWorker.fetch(new Request(location.origin+'/extension.zip'),{BUCKET:Drive.bucket});download(await r.blob(),'momo-library-extension.zip');}
@@ -307,6 +342,12 @@ $('disconnectDrive').onclick=()=>{
 };
 restoreCardList();
 drawPickers();render();updateDriveControls();
+Drive.resume().then(async resumed=>{
+  if(!resumed)return;
+  $('driveConnect').hidden=true;
+  updateDriveControls();
+  await load();
+});
 window.addEventListener('focus',()=>{
   if(!$('driveTools').hidden&&!Drive.connected())restoreDisconnectedView();
 });
