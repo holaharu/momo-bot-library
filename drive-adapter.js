@@ -63,7 +63,7 @@ const Drive = (()=>{
     async get(key){const f=index.get(key);if(!f)return null;const r=await call(api,'/files/'+f.id,{alt:'media'});const blob=await r.blob();return {etag:String(f.version),json:()=>blob.text().then(JSON.parse),body:blob.stream(),writeHttpMetadata(h){h.set('content-type',f.mimeType||blob.type||'application/octet-stream')}};},
     async list({prefix='',cursor}={}){await refresh();const keys=[...index.keys()].filter(k=>k.startsWith(prefix)).sort();const start=Number(cursor||0),end=start+1000;return {objects:keys.slice(start,end).map(key=>({key})),truncated:keys.length>end,cursor:String(end)};},
     async put(key,value,opts={}){const f=index.get(key);if(opts.onlyIf?.etagMatches&&String(f?.version)!==opts.onlyIf.etagMatches)return null;if(opts.onlyIf?.etagDoesNotMatch==='*'&&f)return null;
-      const type=opts.httpMetadata?.contentType||'application/json',extension=key.startsWith('character/')?'.charx':type.startsWith('image/')?'.'+type.split('/')[1].replace('jpeg','jpg'):'.json';
+      const type=opts.httpMetadata?.contentType||'application/json',extension=key.startsWith('character/')?'.charx':key.startsWith('documents/')?'.bin':type.startsWith('image/')?'.'+type.split('/')[1].replace('jpeg','jpg'):'.json';
       const name=key==='metadata/catalog.json'?'카테고리와 태그.json':key.replace('/','-')+extension;
       const meta={name,mimeType:type,appProperties:{momoKey:key}};if(!f)meta.parents=[folder];
       const path='/files'+(f?'/'+f.id:''),method=f?'PATCH':'POST';
