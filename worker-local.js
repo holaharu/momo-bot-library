@@ -1,4 +1,4 @@
-export const BOT_FILE_LIMIT_MB=256;
+export const BOT_FILE_LIMIT_MB=500;
 const botFileLimit=BOT_FILE_LIMIT_MB*1024*1024;
 // Shared vocabulary, stored separately from cards and images.
 function taxonomyPage(page) {
@@ -141,8 +141,8 @@ export default {async fetch(request,env,files={}){try{let u=new URL(request.url)
   const record=await b.get('documents/'+id);
   if(!record)return json({error:'원본 파일 없음'},404);
   return new Response(record.body,{headers:{'content-type':'application/octet-stream','content-disposition':'attachment','cache-control':'private,no-store'}});
-}if(m?.[1]==='character')return await characterRoute(request,b,id,files.charx);if(p==='/api/items'&&request.method==='GET'){let all=[],cursor;do{let res=await b.list({prefix:'items/',cursor});all.push(...res.objects);cursor=res.truncated?res.cursor:undefined}while(cursor);return json((await Promise.all(all.map(async o=>{let r=await b.get(o.key);return r?r.json():null}))).filter(Boolean))}if(m?.[1]==='image'&&request.method==='GET'){let obj=await b.get('images/'+id);if(!obj)return json({error:'이미지 없음'},404);let h=new Headers();obj.writeHttpMetadata(h);h.set('cache-control','private,max-age=300');if(u.searchParams.has('download'))h.set('content-disposition','attachment');return new Response(obj.body,{headers:h})}if(m?.[1]==='items'&&request.method==='DELETE'){const existing=await b.get("items/"+id);if(existing)await preserveTags(b,await existing.json());await b.delete(['items/'+id,'images/'+id,'character/'+id,'documents/'+id]);return json({ok:true})}if((p==='/api/items'&&request.method==='POST')||(m?.[1]==='items'&&request.method==='PATCH')){let ex=id?await b.get('items/'+id):null;if(id&&!ex)return json({error:'자료 없음'},404);const upload=request.headers.get('content-type')?.startsWith('multipart/form-data')?await request.formData():null;
-const image=files.image??upload?.get('image'),documentFile=files.document??upload?.get('document');
+}if(m?.[1]==='character')return await characterRoute(request,b,id,files.charx);if(p==='/api/items'&&request.method==='GET'){let all=[],cursor;do{let res=await b.list({prefix:'items/',cursor});all.push(...res.objects);cursor=res.truncated?res.cursor:undefined}while(cursor);return json((await Promise.all(all.map(async o=>{let r=await b.get(o.key);return r?r.json():null}))).filter(Boolean))}if(m?.[1]==='image'&&request.method==='GET'){let obj=await b.get('images/'+id);if(!obj)return json({error:'이미지 없음'},404);let h=new Headers();obj.writeHttpMetadata(h);h.set('cache-control','private,max-age=300');if(u.searchParams.has('download'))h.set('content-disposition','attachment');return new Response(obj.body,{headers:h})}if(m?.[1]==='items'&&request.method==='DELETE'){const existing=await b.get("items/"+id);if(existing)await preserveTags(b,await existing.json());await b.delete(['items/'+id,'images/'+id,'thumbnails/'+id,'character/'+id,'documents/'+id]);return json({ok:true})}if((p==='/api/items'&&request.method==='POST')||(m?.[1]==='items'&&request.method==='PATCH')){let ex=id?await b.get('items/'+id):null;if(id&&!ex)return json({error:'자료 없음'},404);const upload=request.headers.get('content-type')?.startsWith('multipart/form-data')?await request.formData():null;
+const image=files.image??upload?.get('image'),thumbnail=files.thumbnail,documentFile=files.document??upload?.get('document');
 let old=ex?await ex.json():{},data=upload?JSON.parse(upload.get('data')):await request.json(),r={...old,id:id||crypto.randomUUID(),created:old.created||Date.now(),updated:Date.now()};for(let k of ['title','category','url','description','tags','note','imageUrl'])if(typeof data[k]==='string')r[k]=data[k].trim().slice(0,k==='description'?100000:10000);const groups=Array.isArray(data.groups)?[...new Set(data.groups.filter(x=>typeof x==="string"))]:null;
 if(groups&&groups.length>3&&!groups.every(id=>old.groups?.includes(id)))return json({error:"분류는 최대 3개까지 선택할 수 있습니다"},400);
 if(groups)r.groups=groups;
@@ -157,6 +157,10 @@ if(documentFile){
 }
 if(image){
   await b.put('images/'+r.id,image,{httpMetadata:{contentType:image.type}});
+  const thumbKey='thumbnails/'+r.id;
+  if(thumbnail instanceof Blob&&thumbnail.type==='image/webp'&&thumbnail.size>0&&thumbnail.size<=2*1024*1024){
+    await b.put(thumbKey,thumbnail,{httpMetadata:{contentType:'image/webp'}});
+  }else if(ex)await b.delete(thumbKey);
   r.hasImage=true;
   r.imageMime=image.type;
 }else if(data.image){let img=String(data.image).match(/^data:(image\/(?:png|jpeg|gif|webp|avif|bmp|x-icon));base64,([A-Za-z0-9+/=]+)$/);if(!img||img[2].length>28*1024*1024)return json({error:'지원되는 20MB 이하 이미지를 선택하세요'},400);let bytes=Uint8Array.from(atob(img[2]),c=>c.charCodeAt(0));await b.put('images/'+r.id,bytes,{httpMetadata:{contentType:img[1]}});r.hasImage=true;r.imageMime=img[1]}await preserveTags(b,old);
